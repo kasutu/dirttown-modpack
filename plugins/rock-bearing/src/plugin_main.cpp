@@ -101,6 +101,11 @@ uint32_t g_discover_tries = 0;
 constexpr uint32_t kDiscoverBudget = 600;  // ticks (10 s at 60 Hz) before giving up for good
 uint64_t g_sunk_events = 0;
 uint32_t g_ticks = 0;
+bool g_verbose = false;                 // DT_ROCK_BEARING_LOG=1
+constexpr uint32_t kLogBudget = 4;      // debug lines per second, at most
+uint32_t g_log_window = 0;              // tick the current one-second window started
+uint32_t g_log_used = 0;
+size_t g_cur_machine = 0, g_cur_wheel = 0;
 
 template <class T> inline T rd(const void* base, size_t off) {
     T v;
@@ -140,6 +145,52 @@ void append_u(char* d, size_t cap, uint64_t v) {
     while (i) o[j++] = t[--i];
     o[j] = 0;
     append(d, cap, o);
+}
+
+void append_f(char* d, size_t cap, float v, int decimals) {
+    if (!finite(v)) { append(d, cap, "nan"); return; }
+    if (v < 0.f) { append(d, cap, "-"); v = -v; }
+    uint64_t scale = 1;
+    for (int i = 0; i < decimals; ++i) scale *= 10;
+    const uint64_t fixed = static_cast<uint64_t>(v * static_cast<float>(scale) + 0.5f);
+    append_u(d, cap, fixed / scale);
+    if (decimals <= 0) return;
+    append(d, cap, ".");
+    uint64_t frac = fixed % scale;
+    for (uint64_t s = scale / 10; s > 1 && frac < s; s /= 10) append(d, cap, "0");
+    append_u(d, cap, frac);
+}
+
+// Debug line budget: at most kLogBudget lines per simulated second.
+bool debug_slot() {
+    if (!g_verbose) return false;
+    if (g_ticks - g_log_window >= static_cast<uint32_t>(g_sim_hz)) { g_log_window = g_ticks; g_log_used = 0; }
+    return g_log_used++ < kLogBudget;
+}
+
+const char* material_name(void* world, int mat) {
+    const uint8_t* table = rd<const uint8_t*>(world, kWorldMaterials);
+    const size_t count = rd<size_t>(world, kWorldMaterials + 8);
+    if (mat < 0 || static_cast<size_t>(mat) >= count || !table) return "none";
+    const char* n = rd<const char*>(table + static_cast<size_t>(mat) * kMaterialStride, 0);
+    return n ? n : "?";
+}
+
+void debug_press(void* world, const uint8_t* rock, const char* what, float load, float area,
+                 float q, float qu, float dy) {
+    if (!debug_slot()) return;
+    char msg[320] = "";
+    append(msg, sizeof(msg), what);
+    append(msg, sizeof(msg), " machine "); append_u(msg, sizeof(msg), g_cur_machine);
+    append(msg, sizeof(msg), " wheel "); append_u(msg, sizeof(msg), g_cur_wheel);
+    append(msg, sizeof(msg), " rock body "); append_u(msg, sizeof(msg), rd<uint32_t>(rock, kRockBody));
+    append(msg, sizeof(msg), " soil "); append(msg, sizeof(msg), material_name(world, rd<int32_t>(rock, kRockDirtMat)));
+    append(msg, sizeof(msg), " load_kN "); append_f(msg, sizeof(msg), load / 1000.f, 1);
+    append(msg, sizeof(msg), " area_m2 "); append_f(msg, sizeof(msg), area, 2);
+    append(msg, sizeof(msg), " q_kPa "); append_f(msg, sizeof(msg), q / 1000.f, 0);
+    append(msg, sizeof(msg), " qu_kPa "); append_f(msg, sizeof(msg), qu / 1000.f, 0);
+    append(msg, sizeof(msg), " dy_mm "); append_f(msg, sizeof(msg), dy * 1000.f, 1);
+    logf(DT_LOG_INFO, msg);
 }
 
 // ---------------------------------------------------------------- materials
@@ -197,7 +248,10 @@ uint8_t* rock_for_body(void* world, uint32_t body) {
 void press_rock(void* world, uint8_t* rock, float wheel_load) {
     if (rd<uint8_t>(rock, kRockDynamic) != 0) return;  // moving rocks are left to the physics
     const float qu = soil_bearing(world, rd<int32_t>(rock, kRockDirtMat));
-    if (qu <= 0.f) return;                              // no soil under it (bedrock, invalid)
+    if (qu <= 0.f) {                                    // no soil under it (bedrock, invalid)
+        debug_press(world, rock, "no-soil", wheel_load, 0.f, 0.f, 0.f, 0.f);
+        return;
+    }
     const float mass = rd<float>(rock, kRockMass);
     if (!finite(mass) || mass < 0.f) return;
     float h[3] = {rd<float>(rock, kRockHalf), rd<float>(rock, kRockHalf + 4), rd<float>(rock, kRockHalf + 8)};
@@ -212,7 +266,10 @@ void press_rock(void* world, uint8_t* rock, float wheel_load) {
     if (area < kMinFootprint) return;
     const float q = (wheel_load + mass * kGravity) / area;
     const float ratio = q / qu;
-    if (!(ratio > 1.f)) return;
+    if (!(ratio > 1.f)) {                               // soil holds: stock behaviour
+        debug_press(world, rock, "held", wheel_load, area, q, qu, 0.f);
+        return;
+    }
 
     double pos[4];
     float rot[4];
@@ -221,7 +278,10 @@ void press_rock(void* world, uint8_t* rock, float wheel_load) {
     const float ground = g_ground(world, static_cast<float>(pos[0]), static_cast<float>(pos[2]));
     if (!finite(ground)) return;
     const float top = static_cast<float>(pos[1]) + a;  // conservative rock top
-    if (top < ground - kBuryMargin) return;           // already under the surface
+    if (top < ground - kBuryMargin) {                 // already under the surface
+        debug_press(world, rock, "buried", wheel_load, area, q, qu, 0.f);
+        return;
+    }
 
     float speed = kSinkK * (ratio - 1.f);
     if (speed > kSinkMax) speed = kSinkMax;
@@ -234,6 +294,7 @@ void press_rock(void* world, uint8_t* rock, float wheel_load) {
     memcpy(rock + kRockRestPos, pos, sizeof(pos));
     g_set_pos_rot(static_cast<uint8_t*>(world) + kWorldBodyIface, rd<uint32_t>(rock, kRockBody), pos, rot, 0);
     ++g_sunk_events;
+    debug_press(world, rock, "press", wheel_load, area, q, qu, dy);
 }
 
 // ---------------------------------------------------------------- tick
@@ -262,8 +323,11 @@ void press_rocks_under_wheels(void* world) {
             if (body == 0xFFFFFFFFu) continue;
             const float l = load[w];
             if (!finite(l) || l <= 0.f || l > 5.0e7f) continue;
-            if (uint8_t* rock = rock_for_body(world, body))
+            if (uint8_t* rock = rock_for_body(world, body)) {
+                g_cur_machine = m;
+                g_cur_wheel = w;
                 press_rock(world, rock, l);
+            }
         }
     }
 }
@@ -292,6 +356,12 @@ MSABI void hook_rock_update(void* world) {
     }
 }
 
+bool env_on(const char* name) {
+    char buf[8]{};
+    const uint32_t n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+    return n > 0 && n < sizeof(buf) && (buf[0] == '1' || buf[0] == 'y' || buf[0] == 'Y' || buf[0] == 't' || buf[0] == 'T');
+}
+
 bool env_off() {
     char buf[8]{};
     const uint32_t n = GetEnvironmentVariableA("DT_ROCK_BEARING", buf, sizeof(buf));
@@ -318,6 +388,7 @@ extern "C" __declspec(dllexport) uint32_t dt_mod_init(const DtHostApi* api) {
         logf(DT_LOG_WARN, "game code differs from the verified build; skipping.");
         return DT_MOD_ERR_BYTES_MISMATCH;
     }
+    g_verbose = env_on("DT_ROCK_BEARING_LOG");
     g_set_pos_rot = reinterpret_cast<SetPosRotFn>(api->resolve_rva(kRvaSetPosRot));
     g_ground = reinterpret_cast<GroundFn>(api->resolve_rva(kRvaGroundHeight));
     const float hz = *static_cast<const float*>(api->resolve_rva(kRvaSimHz));
@@ -330,7 +401,9 @@ extern "C" __declspec(dllexport) uint32_t dt_mod_init(const DtHostApi* api) {
         logf(DT_LOG_WARN, "could not hook the rock tick; skipping.");
         return rc;
     }
-    logf(DT_LOG_INFO, "active: parked rocks sink when wheel pressure exceeds the soil's bearing capacity.");
+    logf(DT_LOG_INFO, g_verbose
+        ? "active (debug log on): parked rocks sink when wheel pressure exceeds the soil's bearing capacity."
+        : "active: parked rocks sink when wheel pressure exceeds the soil's bearing capacity.");
     return DT_MOD_OK;
 }
 
