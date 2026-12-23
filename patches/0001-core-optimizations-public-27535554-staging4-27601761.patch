@@ -1,0 +1,157 @@
+diff --git a/mods/core-optimizations/mod.json b/mods/core-optimizations/mod.json
+index c6b5ecb..a5d4203 100644
+--- a/mods/core-optimizations/mod.json
++++ b/mods/core-optimizations/mod.json
+@@ -12,6 +12,8 @@
+   "steam_build_id": "27184849",
+   "stock_exe_sha256": "7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140",
+   "supported_steam_builds": [
++    "27535554",
++    "27601761",
+     "27489676",
+     "27427751",
+     "27397682",
+@@ -23,6 +25,8 @@
+     "27140130"
+   ],
+   "supported_exe_sha256": [
++    "9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c",
++    "6161434fdf27273dc8df018da12a4fa0ee2c0e48658223e863aa693cc386d0c6",
+     "90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970",
+     "23b81f87b20f689ab21103520d9e616d9dcbd7b0379f2bc5478297323ea14d24",
+     "e9b60553eff875a45072db1b701897813184771be79452bdeaaa447c6cc4c5ef",
+diff --git a/mods/core-optimizations/src/core_opt_common.h b/mods/core-optimizations/src/core_opt_common.h
+index cc8e4b9..29e9064 100644
+--- a/mods/core-optimizations/src/core_opt_common.h
++++ b/mods/core-optimizations/src/core_opt_common.h
+@@ -19,6 +19,10 @@
+ 
+ namespace dt_core_opt {
+ 
++constexpr char kBuild27535554Sha[] =
++    "9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c";
++constexpr char kBuild27601761Sha[] =
++    "6161434fdf27273dc8df018da12a4fa0ee2c0e48658223e863aa693cc386d0c6";
+ constexpr char kBuild27489676Sha[] =
+     "90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970";
+ constexpr char kBuild27427751Sha[] =
+@@ -48,6 +52,8 @@ enum class GameBuild : uint8_t {
+     Build27397682 = 6,
+     Build27427751 = 7,
+     Build27489676 = 8,
++    Build27601761 = 9,  // staging4: shader/PSO cache only
++    Build27535554 = 10, // public: shader/PSO cache only
+ };
+ 
+ // The dimension, cell storage and block fields moved independently on Staging 3.
+diff --git a/mods/core-optimizations/src/grain_gpu_opt.cpp b/mods/core-optimizations/src/grain_gpu_opt.cpp
+index 7c9dde0..5890001 100644
+--- a/mods/core-optimizations/src/grain_gpu_opt.cpp
++++ b/mods/core-optimizations/src/grain_gpu_opt.cpp
+@@ -622,6 +622,8 @@ uint32_t init_grain_gpu_opt(const DtHostApi* api, const CpuFeatures& cpu) {
+         case GameBuild::Build27267753: g_gpu_prof = &kGrainGpu27267753; break;
+         case GameBuild::Build27184849: g_gpu_prof = &kGrainGpu27184849; break;
+         case GameBuild::Build27140130: g_gpu_prof = &kGrainGpu27140130; break;
++        case GameBuild::Build27601761:
++        case GameBuild::Build27535554: return DT_MOD_OK;  // not ported: no grain hooks
+     }
+     const GrainGpuProfile& p = *g_gpu_prof;
+ 
+diff --git a/mods/core-optimizations/src/plugin_main.cpp b/mods/core-optimizations/src/plugin_main.cpp
+index 6eea945..02e0ac2 100644
+--- a/mods/core-optimizations/src/plugin_main.cpp
++++ b/mods/core-optimizations/src/plugin_main.cpp
+@@ -173,7 +173,11 @@ extern "C" __declspec(dllexport) uint32_t dt_mod_init(const DtHostApi* api) {
+     if (!api || api->api_version != DT_HOST_API_VERSION || !DT_HOST_HAS_FIELD(api, hook_jump))
+         return DT_MOD_ERR_INVALID_ARG;
+     dt_core_opt::GameBuild build = dt_core_opt::GameBuild::Build27184849;
+-    if (dt_core_opt::str_eq(api->exe_sha256, dt_core_opt::kBuild27489676Sha)) {
++    if (dt_core_opt::str_eq(api->exe_sha256, dt_core_opt::kBuild27535554Sha)) {
++        build = dt_core_opt::GameBuild::Build27535554;
++    } else if (dt_core_opt::str_eq(api->exe_sha256, dt_core_opt::kBuild27601761Sha)) {
++        build = dt_core_opt::GameBuild::Build27601761;
++    } else if (dt_core_opt::str_eq(api->exe_sha256, dt_core_opt::kBuild27489676Sha)) {
+         build = dt_core_opt::GameBuild::Build27489676;
+     } else if (dt_core_opt::str_eq(api->exe_sha256, dt_core_opt::kBuild27427751Sha)) {
+         build = dt_core_opt::GameBuild::Build27427751;
+@@ -210,6 +214,15 @@ extern "C" __declspec(dllexport) uint32_t dt_mod_init(const DtHostApi* api) {
+         return DT_MOD_OK;
+     }
+ 
++    if (build == dt_core_opt::GameBuild::Build27601761 || build == dt_core_opt::GameBuild::Build27535554) {
++        // Only the shader/PSO cache is ported to these builds; grain, CPU sim and tow hooks stay off.
++        const uint32_t src = dt_core_opt::init_shader_compile_opt(api);
++        if (src != DT_MOD_OK)
++            return src;
++        dt_core_opt::core_log("active (shader PSO cache + parallel async gfx/cmp compiler only on this build).");
++        return DT_MOD_OK;
++    }
++
+     uint32_t rc = dt_core_opt::init_grain_gpu_opt(api, dt_core_opt::g_core_ctx.cpu);
+     if (rc != DT_MOD_OK)
+         return rc;
+diff --git a/mods/core-optimizations/src/shader_compile_opt.cpp b/mods/core-optimizations/src/shader_compile_opt.cpp
+index 8b7e9b6..1a4b7f5 100644
+--- a/mods/core-optimizations/src/shader_compile_opt.cpp
++++ b/mods/core-optimizations/src/shader_compile_opt.cpp
+@@ -157,6 +157,36 @@ constexpr ShaderOptProfile kShaderOpt27267753 = {
+     0x1308930u, 0x1B701C8u,
+ };
+ 
++// staging4 27601761: every thunk +0x5D80 and dynapi slot +0x68CE0 from 27366926, verified byte-for-byte.
++constexpr ShaderOptProfile kShaderOpt27601761 = {
++    0x13547C1u, 0x13C34F0u,
++    0x13C41B0u, 0x13C41D0u,
++    0x13C3530u, 0x1C92DE8u,
++    0x13C5C90u, 0x1C94138u,
++    0x13C3510u, 0x1C92DD8u,
++    0x13C3180u, 0x1C92C10u,
++    0x13C5C70u, 0x1C94128u,
++    0x13C34E0u, 0x1C92DC0u,
++    0x13C3110u, 0x1C92BD8u,
++    0x13C5C50u, 0x1C94118u,
++    0x13C3770u, 0x1C92F08u,
++};
++
++// public 27535554: every thunk +0x78A00 and dynapi slot +0xF0120 from 27366926, verified byte-for-byte.
++constexpr ShaderOptProfile kShaderOpt27535554 = {
++    0x13C797Fu, 0x1436170u,
++    0x1436E30u, 0x1436E50u,
++    0x14361B0u, 0x1D1A228u,
++    0x1438910u, 0x1D1B578u,
++    0x1436190u, 0x1D1A218u,
++    0x1435E00u, 0x1D1A050u,
++    0x14388F0u, 0x1D1B568u,
++    0x1436160u, 0x1D1A200u,
++    0x1435D90u, 0x1D1A018u,
++    0x14388D0u, 0x1D1B558u,
++    0x14363F0u, 0x1D1A348u,
++};
++
+ constexpr ShaderOptProfile kShaderOpt27489676 = {
+     0x1422BAFu, 0x1495FF0u,
+     0x1496CB0u, 0x1496CD0u,
+@@ -1356,7 +1386,9 @@ uint32_t init_shader_compile_opt(const DtHostApi* api) {
+     else
+         g_game_dir[0] = '\0';
+ 
+-    const ShaderOptProfile& p = (g_core_ctx.build == GameBuild::Build27489676) ? kShaderOpt27489676
++    const ShaderOptProfile& p = (g_core_ctx.build == GameBuild::Build27601761) ? kShaderOpt27601761
++                              : (g_core_ctx.build == GameBuild::Build27535554) ? kShaderOpt27535554
++                              : (g_core_ctx.build == GameBuild::Build27489676) ? kShaderOpt27489676
+                               : (g_core_ctx.build == GameBuild::Build27427751) ? kShaderOpt27427751
+                               : (g_core_ctx.build == GameBuild::Build27397682) ? kShaderOpt27397682
+                               : (g_core_ctx.build == GameBuild::Build27366926) ? kShaderOpt27366926
+diff --git a/mods/core-optimizations/src/tow_chain_opt.cpp b/mods/core-optimizations/src/tow_chain_opt.cpp
+index c150693..3627c24 100644
+--- a/mods/core-optimizations/src/tow_chain_opt.cpp
++++ b/mods/core-optimizations/src/tow_chain_opt.cpp
+@@ -605,6 +605,8 @@ uint32_t init_tow_chain_opt(
+         case GameBuild::Build27427751: tbl = &kBuild27427751; break;
+         case GameBuild::Build27397682: tbl = &kBuild27397682; break;
+         case GameBuild::Build27290801: tbl = &kBuild27290801; break;
++        case GameBuild::Build27601761:
++        case GameBuild::Build27535554: break;  // not ported: tow hooks skipped
+     }
+     if (!tbl) {
+         log_tow(*api, DT_LOG_WARN, "Tow profile unavailable. Tow hooks skipped.");

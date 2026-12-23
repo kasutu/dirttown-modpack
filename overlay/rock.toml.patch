@@ -1,0 +1,5 @@
+# Less kickback from loose rocks on heavy machines. Stock values:
+# friction 0.35, soil_drag 1.0
+[rock]
+friction = 0.25
+soil_drag = 0.5

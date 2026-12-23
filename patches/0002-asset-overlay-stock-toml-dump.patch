@@ -1,0 +1,60 @@
+diff --git a/mods/asset-overlay/src/plugin_main.cpp b/mods/asset-overlay/src/plugin_main.cpp
+index 00aa6e9..f5f8360 100644
+--- a/mods/asset-overlay/src/plugin_main.cpp
++++ b/mods/asset-overlay/src/plugin_main.cpp
+@@ -1433,7 +1433,40 @@ bool load_fallback_base_patch(
+ // Hooked Pack::readEntry / findEntry / isDir / listDir Call Sites (Known Builds)
+ // ============================================================================
+ 
++// Local debug aid: when <game_dir>/dt_overlays/_stock_dump/ exists at startup, copy every stock
++// .toml the game reads into that folder (key '/' flattened to '__') so overlay patches can be
++// written against the real keys. Overlay rules are bypassed while dumping.
++bool g_stock_dump = false;
++char g_stock_dump_dir[kMaxDiskPath]{};
++
++void dump_stock_toml(const GccString* key, const GccString* out) {
++    if (!key || key->size < 5 || key->size > 200 || !out || !out->ptr)
++        return;
++    const char* k = key->ptr;
++    const size_t n = key->size;
++    if (k[n - 5] != '.' || k[n - 4] != 't' || k[n - 3] != 'o' || k[n - 2] != 'm' || k[n - 1] != 'l')
++        return;
++    char path[kMaxDiskPath];
++    str_copy(path, sizeof(path), g_stock_dump_dir);
++    size_t len = 0;
++    while (path[len]) ++len;
++    for (size_t i = 0; i < n && len + 3 < sizeof(path); ++i) {
++        const char c = k[i];
++        if (c == '/' || c == '\\') { path[len++] = '_'; path[len++] = '_'; }
++        else if (c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') path[len++] = '_';
++        else path[len++] = c;
++    }
++    path[len] = '\0';
++    write_disk_file_u8(path, out->ptr, out->size);
++}
++
+ uint8_t hook_pack_read_entry(void* pack, const GccString* norm_key, GccString* out) {
++    if (g_stock_dump && norm_key && norm_key->ptr && out) {
++        const uint8_t ok = g_orig_read_entry(pack, norm_key, out);
++        if (ok)
++            dump_stock_toml(norm_key, out);
++        return ok;
++    }
+     if (!norm_key || !norm_key->ptr || !out)
+         return g_orig_read_entry(pack, norm_key, out);
+     if (__atomic_load_n(&g_active_rule_count, __ATOMIC_ACQUIRE) == 0u) {
+@@ -2274,6 +2307,14 @@ __declspec(dllexport) uint32_t dt_mod_init(const DtHostApi* api) {
+     if (!api || api->api_version != DT_HOST_API_VERSION)
+         return DT_MOD_ERR_INVALID_ARG;
+     g_api = api;
++    if (api->game_dir && api->game_dir[0]) {
++        str_copy(g_stock_dump_dir, sizeof(g_stock_dump_dir), api->game_dir);
++        append_str(g_stock_dump_dir, sizeof(g_stock_dump_dir), "\\dt_overlays\\_stock_dump");
++        g_stock_dump = dir_exists_u8(g_stock_dump_dir);
++        append_str(g_stock_dump_dir, sizeof(g_stock_dump_dir), "\\");
++        if (g_stock_dump && api->log)
++            api->log(DT_LOG_WARN, "asset-overlay", "stock .toml dump ON (dt_overlays/_stock_dump exists); overlay rules bypassed this session.");
++    }
+ 
+     const bool has_sha = api->exe_sha256 && *api->exe_sha256;
+     if (has_sha && str_eq(api->exe_sha256, kBuild27535554Sha))

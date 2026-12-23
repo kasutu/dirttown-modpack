@@ -1,0 +1,7 @@
+# Less kickback from trees on heavy machines. Stock values:
+# density 700, hold_per_kg 1100, tear_deg 30.0, bear_kn_m 20.0
+[wood]
+density = 450
+hold_per_kg = 600
+tear_deg = 20.0
+bear_kn_m = 12.0

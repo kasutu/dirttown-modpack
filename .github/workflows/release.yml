@@ -1,0 +1,47 @@
+name: build-and-release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Clang/LLD Windows cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm zip
+          clang++ --version | head -1
+          lld-link --version
+          llvm-dlltool --help >/dev/null
+
+      - name: Build modpack from upstream source + patches
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export MODPACK_VERSION="${GITHUB_REF_NAME#v}"; fi
+          bash scripts/build.sh
+
+      - name: Check installer syntax
+        run: bash -n install.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dirttown-modpack
+          path: dist/*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/dirttown-modpack.zip dist/SHA256SUMS \
+            --title "Dirt Town modpack $GITHUB_REF_NAME" \
+            --notes "Built by GitHub Actions from RaresKeY/dirt-town-mods @ 93d69ec plus this repo's patches. Install: see README."
