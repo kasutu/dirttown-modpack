@@ -20,9 +20,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm zip
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
           clang++ --version | head -1
           lld-link --version
-          llvm-dlltool --help >/dev/null
+          command -v llvm-dlltool llvm-rc
 
       - name: Build modpack from upstream source + patches
         run: |
