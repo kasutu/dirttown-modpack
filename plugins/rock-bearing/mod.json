@@ -1,0 +1,24 @@
+{
+  "schema": 2,
+  "id": "rock-bearing",
+  "name": "Rock Bearing (weight-based rock sinking)",
+  "version": "0.1.0",
+  "summary": "Parked rocks sink into soft soil when a heavy wheel loads them past the soil's bearing capacity (materials.toml bearing), instead of tipping the machine. Light machines are unaffected.",
+  "multiplayer": {
+    "scope": "all_players",
+    "note": "Moves rocks on the local simulation. Use it on every player in a session, or not at all."
+  },
+  "steam_app_id": "5275590",
+  "steam_build_id": "27535554",
+  "supported_steam_builds": ["27535554"],
+  "supported_exe_sha256": ["9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c"],
+  "plugin": {
+    "dll": "rock_bearing.dll",
+    "abi_version": 1,
+    "priority": 40
+  },
+  "requires": [],
+  "recommended": [],
+  "conflicts": [],
+  "providers": []
+}

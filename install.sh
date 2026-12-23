@@ -64,7 +64,7 @@ if [ "$UNINSTALL" = 1 ]; then
     while IFS= read -r f; do
         [ -n "$f" ] && rm -f -- "$GAME_DIR/$f"
     done < <(sed -n 's/^file=//p' "$GAME_DIR/$MARKER")
-    rmdir "$GAME_DIR/dt_mods/core-optimizations" "$GAME_DIR/dt_mods/asset-overlay" "$GAME_DIR/dt_mods" "$GAME_DIR/overlay" 2>/dev/null || true
+    rmdir "$GAME_DIR/dt_mods/core-optimizations" "$GAME_DIR/dt_mods/asset-overlay" "$GAME_DIR/dt_mods/rock-bearing" "$GAME_DIR/dt_mods" "$GAME_DIR/overlay" 2>/dev/null || true
     if [ -n "$BK" ] && [ -f "$BK/version.dll" ]; then
         cp -- "$BK/version.dll" "$GAME_DIR/version.dll"
         say "Restored your previous version.dll from $BK"

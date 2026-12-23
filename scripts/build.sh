@@ -27,7 +27,7 @@ for p in "$ROOT"/patches/*.patch; do
 done
 
 echo ">> Building"
-mkdir -p "$STAGE/game/dt_mods/core-optimizations" "$STAGE/game/dt_mods/asset-overlay" "$STAGE/game/overlay"
+mkdir -p "$STAGE/game/dt_mods/core-optimizations" "$STAGE/game/dt_mods/asset-overlay" "$STAGE/game/dt_mods/rock-bearing" "$STAGE/game/overlay"
 ( cd "$SRC" && python3 host/build.py --out "$WORK/host/version.dll" )
 ( cd "$SRC" && python3 mods/core-optimizations/build.py )
 ( cd "$SRC" && python3 mods/asset-overlay/build.py --out "$WORK/ao/asset_overlay.dll" )
@@ -37,6 +37,8 @@ cp "$SRC/mods/core-optimizations/mod.json" \
    "$SRC/mods/core-optimizations/build/core_optimizations.dll" "$STAGE/game/dt_mods/core-optimizations/"
 cp "$SRC/mods/asset-overlay/mod.json" "$WORK/ao/asset_overlay.dll" "$STAGE/game/dt_mods/asset-overlay/"
 cp "$ROOT"/overlay/*.toml.patch "$STAGE/game/overlay/"
+bash "$ROOT/plugins/rock-bearing/build.sh" "$SRC/sdk" "$STAGE/game/dt_mods/rock-bearing/rock_bearing.dll"
+cp "$ROOT/plugins/rock-bearing/mod.json" "$STAGE/game/dt_mods/rock-bearing/"
 mkdir -p "$STAGE/extras/mangohud"
 cp "$ROOT/extras/mangohud/wine-dirttown.conf" "$STAGE/extras/mangohud/"
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD_PARTY.md" "$STAGE/"

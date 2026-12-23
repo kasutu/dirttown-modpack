@@ -72,7 +72,7 @@ if ($Uninstall) {
         $p = Join-Path $GameDir (($l -replace '^file=', '') -replace '/', '\')
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
     }
-    foreach ($d in "dt_mods\core-optimizations", "dt_mods\asset-overlay", "dt_mods", "overlay") {
+    foreach ($d in "dt_mods\core-optimizations", "dt_mods\asset-overlay", "dt_mods\rock-bearing", "dt_mods", "overlay") {
         $p = Join-Path $GameDir $d
         if ((Test-Path $p) -and -not (Get-ChildItem $p -Force)) { Remove-Item $p -Force }
     }
