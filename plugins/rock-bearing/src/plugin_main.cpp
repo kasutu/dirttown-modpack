@@ -54,6 +54,7 @@ constexpr uint8_t kSigRockUpdate[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 
 
 // World (site) layout
 constexpr size_t kWorldBodyIface  = 0x4A40;
+constexpr size_t kWorldBodyCount  = 0x4AB0;   // body-type table count = valid body indices
 constexpr size_t kWorldMaterials  = 0x31B8;   // material table ptr, count at +8, stride 0x178
 constexpr size_t kMaterialStride  = 0x178;
 constexpr size_t kWorldRocks      = 0x11B30;  // rock array ptr, count at +8, stride 0x480
@@ -95,6 +96,9 @@ SetPosRotFn g_set_pos_rot = nullptr;
 GroundFn g_ground = nullptr;
 float g_sim_hz = 60.0f;
 size_t g_bearing_off = 0;        // discovered offset of `bearing` inside a material entry
+bool g_disabled = false;         // set once if the material layout never matches
+uint32_t g_discover_tries = 0;
+constexpr uint32_t kDiscoverBudget = 600;  // ticks (10 s at 60 Hz) before giving up for good
 uint64_t g_sunk_events = 0;
 uint32_t g_ticks = 0;
 
@@ -182,8 +186,9 @@ uint8_t* rock_for_body(void* world, uint32_t body) {
     uint8_t* rocks = rd<uint8_t*>(world, kWorldRocks);
     const size_t count = rd<size_t>(world, kWorldRocks + 8);
     const int32_t* cache = rd<const int32_t*>(world, kWorldRockByBody);
-    if (!rocks || !count || !cache) return nullptr;
-    const int32_t slot = cache[body & 0x7FFFFF];
+    const size_t index = body & 0x7FFFFF;
+    if (!rocks || !count || !cache || index >= rd<size_t>(world, kWorldBodyCount)) return nullptr;
+    const int32_t slot = cache[index];
     if (slot <= 0 || static_cast<size_t>(slot - 1) >= count) return nullptr;
     uint8_t* rock = rocks + static_cast<size_t>(slot - 1) * kRockStride;
     return rd<uint32_t>(rock, kRockBody) == body ? rock : nullptr;
@@ -191,6 +196,10 @@ uint8_t* rock_for_body(void* world, uint32_t body) {
 
 void press_rock(void* world, uint8_t* rock, float wheel_load) {
     if (rd<uint8_t>(rock, kRockDynamic) != 0) return;  // moving rocks are left to the physics
+    const float qu = soil_bearing(world, rd<int32_t>(rock, kRockDirtMat));
+    if (qu <= 0.f) return;                              // no soil under it (bedrock, invalid)
+    const float mass = rd<float>(rock, kRockMass);
+    if (!finite(mass) || mass < 0.f) return;
     float h[3] = {rd<float>(rock, kRockHalf), rd<float>(rock, kRockHalf + 4), rd<float>(rock, kRockHalf + 8)};
     for (float f : h)
         if (!finite(f) || f <= 0.f || f > 20.f) return;
@@ -201,10 +210,6 @@ void press_rock(void* world, uint8_t* rock, float wheel_load) {
     if (a < b) { float t = a; a = b; b = t; }
     const float area = 3.14159265f * a * b;
     if (area < kMinFootprint) return;
-
-    const float mass = rd<float>(rock, kRockMass);
-    const float qu = soil_bearing(world, rd<int32_t>(rock, kRockDirtMat));
-    if (qu <= 0.f || !finite(mass) || mass < 0.f) return;
     const float q = (wheel_load + mass * kGravity) / area;
     const float ratio = q / qu;
     if (!(ratio > 1.f)) return;
@@ -239,15 +244,17 @@ void press_rocks_under_wheels(void* world) {
     for (size_t m = 0; m < mcount; ++m) {
         void* mach = machines[m];
         if (!mach) continue;
-        // Same gate the game's state dump uses before reading wheels.
+        // Type gate first, exactly as the game's state dump does: the wheel fields below
+        // only exist on machine classes that pass it. O(1): one indirect call.
         void** vtbl = *static_cast<void***>(mach);
         const uint8_t* kind = reinterpret_cast<VFn>(vtbl[0x28 / 8])(mach);
         if (!kind || kind[0x25] != 0) continue;
-        const uint8_t* wheels = rd<const uint8_t*>(mach, kMachineWheels);
         const size_t wcount = rd<size_t>(mach, kMachineWheels + 8);
+        if (!wcount || wcount > 64) continue;              // no wheels: done with this machine
+        const uint8_t* wheels = rd<const uint8_t*>(mach, kMachineWheels);
         const float* load = rd<const float*>(mach, kMachineLoad);
         const size_t lcount = rd<size_t>(mach, kMachineLoad + 8);
-        if (!wheels || !wcount || wcount > 64 || !load || lcount < wcount) continue;
+        if (!wheels || !load || lcount < wcount) continue;
         for (size_t w = 0; w < wcount; ++w) {
             const uint8_t* wheel = wheels + w * kWheelStride;
             if (!rd<uint8_t>(wheel, kWheelOnRock)) continue;
@@ -263,9 +270,15 @@ void press_rocks_under_wheels(void* world) {
 
 MSABI void hook_rock_update(void* world) {
     g_orig_rock_update(world);
-    if (!world) return;
+    if (g_disabled || !world) return;                  // O(1) exit once turned off
     if (!g_bearing_off) {
-        if (!discover_bearing_offset(world)) return;  // materials not loaded yet, or layout changed
+        if (!discover_bearing_offset(world)) {         // materials not loaded yet, or layout changed
+            if (++g_discover_tries >= kDiscoverBudget) {
+                g_disabled = true;
+                logf(DT_LOG_WARN, "soil bearing field not found in the material table; turning off.");
+            }
+            return;
+        }
         char msg[96] = "soil bearing field found at material offset +";
         append_u(msg, sizeof(msg), g_bearing_off);
         logf(DT_LOG_INFO, msg);
